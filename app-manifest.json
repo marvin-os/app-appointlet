@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 2,
+  "slug": "appointlet",
+  "name": "Appointlet",
+  "description": "Appointlet scheduling in Marvin — see who you are, your organizations, meeting types (services), hosts (bookables) and their available times, booking form fields and webhooks; list, filter, count and read bookings; create, confirm, cancel and reschedule bookings and manage webhooks. Also a read-only data source: organizations, services, bookables, fields, webhooks and bookings replicate into the warehouse.",
+  "version": "0.1.0",
+  "category": "INTEGRATION",
+  "kind": "integration",
+  "logoUrl": "https://www.google.com/s2/favicons?domain=appointlet.com&sz=64",
+  "isPublished": true,
+  "isActive": true,
+  "allowedAuthModes": [
+    "shared",
+    "per_user"
+  ],
+  "defaultAuthMode": "shared",
+  "dataSources": [
+    {
+      "source": "appointlet",
+      "connectionProviderKey": "appointlet",
+      "engine": "declared"
+    }
+  ],
+  "ownerOrg": {
+    "slug": "appointlet",
+    "name": "Appointlet",
+    "description": "Appointlet — seeded provider organization for the Appointlet App bundle.",
+    "logoUrl": "https://www.google.com/s2/favicons?domain=appointlet.com&sz=64",
+    "isPublic": true,
+    "isActive": true
+  },
+  "skills": [
+    {
+      "name": "appointlet",
+      "enabledByDefault": false,
+      "tags": [
+        "integration",
+        "scheduling",
+        "calendar",
+        "bookings",
+        "meetings"
+      ]
+    }
+  ],
+  "authenticationMethods": [
+    {
+      "type": "API_KEY",
+      "secretName": "appointlet-api-key",
+      "description": "Appointlet API key (Appointlet → Settings → API key), sent as Authorization: Bearer. Vaulted as a Connection and injected on the wire by mbx-proxy for the skill and used by the replication adapter for data sync; the agent never sees the raw value."
+    }
+  ]
+}

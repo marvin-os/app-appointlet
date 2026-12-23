@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "handEdited": true,
+  "providerKey": "appointlet",
+  "displayName": "Appointlet",
+  "docsUrl": "https://www.appointlet.com/help",
+  "methods": [
+    {
+      "id": "api-key",
+      "authType": "api_key",
+      "audience": "member",
+      "label": "Appointlet API key",
+      "steps": [
+        "Sign in to Appointlet (https://app.appointlet.com) with the account whose organizations and bookings Marvin should see",
+        "Open Settings and find the API key section (Appointlet shows one personal API key per user; it acts as that user across every organization the user belongs to)",
+        "Copy the key (regenerating it invalidates the old one)",
+        "Open the Appointlet App page in MarvinOS and click Connect. Enter a label (e.g. the user or team the key belongs to), paste the API key and Save — MarvinOS vaults the value and Marvin uses it through the proxy without ever seeing it"
+      ],
+      "fields": [
+        {
+          "name": "label",
+          "label": "Connection label",
+          "sensitive": false,
+          "required": true,
+          "where": "Your choice — name it after the Appointlet user or team this key belongs to.",
+          "format": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
+          "helper": "The key is personal to one Appointlet user. The label is how Marvin and the Data page tell connections apart.",
+          "placeholder": "Sales team"
+        },
+        {
+          "name": "apiKey",
+          "label": "API Key",
+          "sensitive": true,
+          "required": true,
+          "where": "Appointlet → Settings → API key.",
+          "format": "^[A-Za-z0-9._-]{16,}$",
+          "helper": "Marvin sends this as Authorization: Bearer on every call to api.appointlet.com. A 401 means the key is wrong or was regenerated; a 403 means the user behind the key is not a member of that organization.",
+          "placeholder": "your Appointlet API key"
+        }
+      ],
+      "reconnect": "api_key",
+      "test": {
+        "method": "GET",
+        "path": "/users/me",
+        "baseUrl": "https://api.appointlet.com"
+      }
+    }
+  ],
+  "sharing": {
+    "default": "organization",
+    "allowed": [
+      "organization",
+      "user"
+    ]
+  },
+  "agentGuidance": "Connecting Appointlet means saving a personal API key on the Appointlet App page in MarvinOS (or through a vault link Marvin sends). Tell the user exactly where it lives: Appointlet → Settings → API key. Never ask them to paste the key into chat. The key acts as that Appointlet user, so it sees every organization that user belongs to (GET /organizations lists them); a per-user connection is right when each teammate should see only their own bookings, a shared one when one admin's key should cover the team. Errors are DRF-style {detail: \"...\"} with a real HTTP status: 401 means the key is wrong or was regenerated (fix is Update key on the same App page), 403 means the key's user is not a member of that organization, 404 {detail: \"Not found.\"} means no such id for this user. Rate limits are not documented by Appointlet; 429 and 5xx are retried by the CLI with bounded backoff honouring Retry-After. There is no public Appointlet API documentation — the endpoint shapes this app uses were established by inspection and are marked confirmed vs inferred in the README."
+}

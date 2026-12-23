@@ -1,0 +1,18 @@
+{
+  "name": "@marvin-os/app-appointlet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MarvinOS app bundle for Appointlet — scheduling API (skill + connection recipe + data source declaration).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/marvin-os/app-appointlet"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "validate": "node scripts/validate.js",
+    "test": "node --test"
+  }
+}
