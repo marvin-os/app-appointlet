@@ -1,6 +1,6 @@
 ---
 name: appointlet
-description: "Appointlet scheduling API — who am I, the organizations the connected user belongs to, meeting types (services), hosts (bookables) and their available times, booking form fields, webhooks, and bookings: list with filters (host, service, status, start window, attendee email, search), one booking, a count; create / confirm / cancel / reschedule bookings, create / delete webhooks. Use when the user asks what meetings are booked, who booked with whom, open slots for a host, or wants a booking made, moved, confirmed or cancelled. Writes are confirm-first. Auth is injected by the proxy — no key handling needed."
+description: "Appointlet scheduling API — who am I, the organizations the connected user belongs to, meeting types (services), hosts (bookables) and their available times, booking form fields, webhooks, and bookings: list with filters (host, service, status, start window, attendee email, search), one booking, a count; create / confirm / cancel / reschedule bookings, create / delete webhooks. Use when the user asks what meetings are booked, who booked with whom, open slots for a host, or wants a booking made, moved, confirmed or cancelled. Writes are confirm-first. Auth (Sign in with Appointlet, OAuth2) is injected by the proxy — no token handling needed."
 user-invocable: true
 metadata:
   {
@@ -15,28 +15,36 @@ metadata:
 
 > **MarvinOS:** This skill runs inside the MarvinOS sandbox. Auth is injected
 > on the wire by the `mbx-proxy` sidecar from the org's (or the user's own)
-> Appointlet connection: the vaulted `appointlet-api-key`. `appointlet.js`
+> Appointlet connection — **Sign in with Appointlet** (OAuth2 via
+> `accounts.appointlet.com`; Appointlet issues no API keys). `appointlet.js`
 > sends `Authorization: Bearer proxy-internal` — a non-secret sentinel — and
-> the proxy swaps in the real key on outbound HTTPS to `api.appointlet.com`.
-> The real key never reaches the sandbox, by design.
+> the proxy swaps in the real access token on outbound HTTPS to
+> `api.appointlet.com`, refreshing it when it expires. The real token never
+> reaches the sandbox, by design.
 >
 > Consequences you MUST internalise:
 >
-> - NEVER ask the user to paste their API key into chat, and never put a key
->   in a header, env var or file yourself — just run the commands below.
+> - NEVER ask the user to paste an access token, refresh token, Client secret
+>   or any credential into chat, and never put a token in a header, env var or
+>   file yourself — just run the commands below.
 > - If there is no connection the proxy fails the request with HTTP **407**
 >   whose JSON body has `errorCode: "missing_secret"` and a `remedy` carrying
 >   the Connect link — that is the only real evidence of a missing connection.
->   The key lives in Appointlet → Settings → API key; the user pastes it on
->   the **Appointlet App page** in MarvinOS (Connect). `appointlet.js` prints
->   the `X-MarvinOS-Proxy-Hint` header as `proxyHint`.
-> - The key acts as **one Appointlet user**: `me` says who, `orgs list` says
->   which organizations that user belongs to. Everything else is scoped by
->   `--org <id>`, so if a list looks empty check the org id and whose key is
->   connected (the connection label usually says).
+>   The user clicks **Connect** on the **Appointlet App page** in MarvinOS and
+>   signs in to Appointlet. That needs a one-time admin step first: an org
+>   admin registers an OAuth application in Appointlet
+>   (`accounts.appointlet.com/oauth2/applications/register/`) and pastes its
+>   Client ID + Client secret into the App page's Set up step; if that has not
+>   happened, say who the org admins are and offer to file the request.
+>   `appointlet.js` prints the `X-MarvinOS-Proxy-Hint` header as `proxyHint`.
+> - The connection acts as **one Appointlet user** (whoever signed in): `me`
+>   says who, `orgs list` says which organizations that user belongs to.
+>   Everything else is scoped by `--org <id>`, so if a list looks empty check
+>   the org id and whose account is connected (the connection label usually
+>   says).
 > - Appointlet errors are DRF-style `{detail: "..."}` (or `{field: [msgs]}`
->   on 400) with a real HTTP status. **401** = key wrong / regenerated (exit 4
->   → reconnect). **403** = the key's user is not a member of that
+>   on 400) with a real HTTP status. **401** = token expired / revoked (exit 4
+>   → Reconnect on the App page). **403** = the signed-in user is not a member of that
 >   organization. **404** `{detail: "Not found."}` = no such id for this user
 >   — also what you get for a path with a trailing slash. **429** / **5xx**
 >   are retried automatically by the CLI (bounded, honouring `Retry-After`);
@@ -75,7 +83,7 @@ owns that link.
 
 ## Workflow
 
-1. **Orient.** `me` says whose key is connected. `orgs list` gives the
+1. **Orient.** `me` says whose Appointlet account is connected. `orgs list` gives the
    organization ids everything else needs (`--org`). Then `services list
    --org <id>` (meeting types: `duration` in minutes, `manual_confirm`,
    `location_type`) and `bookables list --org <id>` (the hosts / members who
@@ -180,31 +188,6 @@ idempotent — sending `bookings create` twice makes two bookings.
 5. **Rate limits are undocumented.** The CLI retries 429 / 5xx with bounded
    backoff honouring `Retry-After`; on exit 6, wait rather than loop. Prefer
    `bookings count` or one filtered `bookings list --all` over many `get`s.
-
-## Data source
-
-The Appointlet app is also a **read-only data source**. When an org admin
-turns on sync for an Appointlet connection, the platform's declared-source
-engine reads `sources/appointlet/marvinos-source.json` (this repo) and
-copies what the connected user can see into the warehouse dataset
-`t_<org>_appointlet` on every scheduled run:
-
-| Table | Source | Publication |
-|---|---|---|
-| `organizations` | `GET /organizations` | snapshot by `id` |
-| `services` | `GET /services` | snapshot by `id` |
-| `bookables` | `GET /bookables` | snapshot by `id` |
-| `fields` | `GET /fields` | snapshot by `id` |
-| `webhooks` | `GET /webhooks` | snapshot by `id` |
-| `bookings` | `GET /bookings`, following `Link: rel="next"` | snapshot by `id` (nested `service` / `bookable` / `organization` / `fields` land as JSON) |
-
-The list calls run **without** `?organization=` — the declared engine cannot
-fan out a parent's id into a query parameter (see README). If Appointlet
-requires the filter those tables come back empty or unavailable; the CLI
-(`--org`) is the reliable path until the platform supports it.
-
-Prefer the warehouse tables for history, joins and "last 90 days" questions;
-use this CLI for *now* (open slots, today's bookings) and for writes.
 
 ## Notes
 

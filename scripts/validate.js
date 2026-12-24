@@ -7,7 +7,7 @@
  * Mirrors the parts of the core repo's validators (app-manifest-schema.js,
  * connection-requirements-lint.js, connection-recipe-schema.js,
  * check-recipes.js) that can be expressed without the core checkout, plus
- * cross-file invariants specific to a single-skill API-key app:
+ * cross-file invariants specific to a single-skill OAuth2 app:
  *
  *   - every JSON manifest parses;
  *   - app-manifest.json required fields / enums (schemaVersion 2, slug, name,
@@ -150,7 +150,10 @@ for (const skill of skillDirs) {
   for (const o of (sm.setup && sm.setup.oauth) || []) {
     if (!o.name || !SLUG_RE.test(o.name)) err(`${rel}: setup.oauth entry has invalid name "${o.name}"`);
     if (!o.provider) err(`${rel}: setup.oauth ${o.name}: missing provider`);
-    if (!Array.isArray(o.scopes) || !o.scopes.length) err(`${rel}: setup.oauth ${o.name}: scopes[] required`);
+    // scopes[] may be empty: Appointlet's Django OAuth Toolkit documents no
+    // scopes and the core IDP entry (`allowEmptyScopes`) mints a scope-less
+    // auth URL for it.
+    if (!Array.isArray(o.scopes)) err(`${rel}: setup.oauth ${o.name}: scopes[] required (may be empty)`);
     if (!o.clientResolution || typeof o.clientResolution.marvinosDefault !== "boolean") err(`${rel}: setup.oauth ${o.name}: clientResolution.marvinosDefault required`);
     if (o.credentialSetupGuide) {
       const g = o.credentialSetupGuide;

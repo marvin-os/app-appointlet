@@ -8,8 +8,9 @@
  * MarvinOS sandbox `NODE_USE_ENV_PROXY=1` + `HTTPS_PROXY` route every request
  * through the mbx-proxy sidecar, which swaps the
  * `Authorization: Bearer proxy-internal` sentinel for the vaulted Appointlet
- * API key. This script never sees or stores a key — do not add key handling
- * here.
+ * OAuth2 access token (Sign in with Appointlet — Appointlet issues no API
+ * keys). This script never sees or stores a token — do not add token
+ * handling here.
  *
  * API facts this script leans on (no official public docs exist; established
  * by inspection — see README for what is confirmed vs inferred):
@@ -31,7 +32,7 @@ const fs = require("fs");
 const pkg = { name: "MarvinOS-Appointlet", version: "0.1.0" };
 
 const API = "https://api.appointlet.com";
-const API_KEY_SENTINEL = "proxy-internal";
+const AUTH_SENTINEL = "proxy-internal"; // swapped by mbx-proxy for the OAuth2 access token
 
 const BOOKING_STATUSES = ["active", "cancelled", "pending", "declined"];
 const DEFAULT_MAX_PAGES = 20;
@@ -98,7 +99,7 @@ Conventions
 
 Exit codes
   0 ok · 1 API error (400 validation, 403 not a member, 404) · 2 usage error · 3 network error ·
-  4 auth (401/407: connect the API key on the Appointlet App page) · 5 refused write (re-run with
+  4 auth (401/407: Sign in with Appointlet on the Appointlet App page) · 5 refused write (re-run with
   --allow-write only when the user explicitly asked) · 6 rate limited / Appointlet unavailable after
   ${RETRY.maxAttempts} attempts (429 / 5xx are retried automatically, honouring Retry-After)
 
@@ -386,18 +387,18 @@ function isRetryable(status) {
 }
 
 /**
- * Map a failed call to an exit code + guidance. 401/407 → 4 (connect the
- * key), exhausted 429/5xx → 6, everything else → 1.
+ * Map a failed call to an exit code + guidance. 401/407 → 4 (connect /
+ * reconnect Appointlet), exhausted 429/5xx → 6, everything else → 1.
  */
 function classifyFailure(result) {
   const status = result && result.status;
   const detail = result && result.body && typeof result.body.detail === "string" ? result.body.detail : undefined;
   if (status === 407 || status === 401) {
-    return { code: 4, note: "401/407 — no Appointlet API key is connected (or it was rejected / regenerated). Ask the user to connect their key on the Appointlet App page in MarvinOS (Appointlet → Settings → API key). Never ask for the key in chat." };
+    return { code: 4, note: "401/407 — no Appointlet connection (407 missing_secret) or the OAuth2 token expired / was revoked (401). Ask the user to click Connect (or Reconnect) on the Appointlet App page in MarvinOS — Sign in with Appointlet. Never ask for a token or credential in chat." };
   }
   if (status === 429) return { code: 6, note: "429 — still rate limited after retries (Appointlet does not document its limits). Wait before retrying; do not loop." };
   if (status >= 500) return { code: 6, note: `${status} — Appointlet is unavailable after ${RETRY.maxAttempts} attempts. Retry later; reads are safe to repeat, check with bookings get before re-sending a write.` };
-  if (status === 403) return { code: 1, note: `403 ${detail || "forbidden"} — the user behind the connected key is not a member of that organization (or lacks the role for this action). Check orgs list.` };
+  if (status === 403) return { code: 1, note: `403 ${detail || "forbidden"} — the signed-in Appointlet user is not a member of that organization (or lacks the role for this action). Check orgs list.` };
   if (status === 404) return { code: 1, note: `404 ${detail || "Not found."} — no such id visible to this user. Remember: no trailing slash on paths, and ids come from the matching list command.` };
   if (status === 400) return { code: 1, note: `400 ${detail || "validation error"} — Appointlet rejected the request body / query (DRF field errors are in the JSON above, keyed by field name).` };
   return { code: 1 };
@@ -409,7 +410,7 @@ function classifyFailure(result) {
 
 function baseHeaders() {
   return {
-    Authorization: `Bearer ${API_KEY_SENTINEL}`,
+    Authorization: `Bearer ${AUTH_SENTINEL}`,
     Accept: "application/json",
     "User-Agent": `${pkg.name}/${pkg.version}`,
   };
@@ -714,7 +715,7 @@ if (require.main === module) {
 
 module.exports = {
   API,
-  API_KEY_SENTINEL,
+  AUTH_SENTINEL,
   RETRY,
   BOOKING_STATUSES,
   UsageError,

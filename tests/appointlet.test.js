@@ -210,7 +210,12 @@ test("request: 4xx is not retried; JSON body sent with Content-Type; proxy hint 
 
 test("classifyFailure: 401/407 → 4, 429/5xx → 6, 400/403/404 → 1 with DRF detail in the guidance", () => {
   assert.equal(ap.classifyFailure({ status: 407 }).code, 4);
-  assert.equal(ap.classifyFailure({ status: 401, body: { detail: "Invalid token." } }).code, 4);
+  const auth = ap.classifyFailure({ status: 401, body: { detail: "Invalid token." } });
+  assert.equal(auth.code, 4);
+  // OAuth2 (Sign in with Appointlet): the fix is Connect / Reconnect on the App page, never a pasted credential.
+  assert.match(auth.note, /Sign in with Appointlet/);
+  assert.match(auth.note, /Reconnect/);
+  assert.doesNotMatch(auth.note, /API key/i);
   assert.equal(ap.classifyFailure({ status: 429 }).code, 6);
   assert.equal(ap.classifyFailure({ status: 502 }).code, 6);
   const f = ap.classifyFailure({ status: 403, body: { detail: "You do not have permission to perform this action." } });

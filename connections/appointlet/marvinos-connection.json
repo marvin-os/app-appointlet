@@ -3,46 +3,59 @@
   "handEdited": true,
   "providerKey": "appointlet",
   "displayName": "Appointlet",
-  "docsUrl": "https://www.appointlet.com/help",
+  "docsUrl": "https://accounts.appointlet.com/oauth2/applications/",
   "methods": [
     {
-      "id": "api-key",
-      "authType": "api_key",
+      "id": "oauth",
+      "authType": "oauth2",
       "audience": "member",
-      "label": "Appointlet API key",
-      "steps": [
-        "Sign in to Appointlet (https://app.appointlet.com) with the account whose organizations and bookings Marvin should see",
-        "Open Settings and find the API key section (Appointlet shows one personal API key per user; it acts as that user across every organization the user belongs to)",
-        "Copy the key (regenerating it invalidates the old one)",
-        "Open the Appointlet App page in MarvinOS and click Connect. Enter a label (e.g. the user or team the key belongs to), paste the API key and Save — MarvinOS vaults the value and Marvin uses it through the proxy without ever seeing it"
-      ],
-      "fields": [
+      "label": "Sign in with Appointlet",
+      "prerequisites": [
         {
-          "name": "label",
-          "label": "Connection label",
-          "sensitive": false,
-          "required": true,
-          "where": "Your choice — name it after the Appointlet user or team this key belongs to.",
-          "format": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
-          "helper": "The key is personal to one Appointlet user. The label is how Marvin and the Data page tell connections apart.",
-          "placeholder": "Sales team"
-        },
-        {
-          "name": "apiKey",
-          "label": "API Key",
-          "sensitive": true,
-          "required": true,
-          "where": "Appointlet → Settings → API key.",
-          "format": "^[A-Za-z0-9._-]{16,}$",
-          "helper": "Marvin sends this as Authorization: Bearer on every call to api.appointlet.com. A 401 means the key is wrong or was regenerated; a 403 means the user behind the key is not a member of that organization.",
-          "placeholder": "your Appointlet API key"
+          "id": "org-oauth-client",
+          "audience": "admin",
+          "tier": "organization",
+          "summary": "Register an OAuth application in Appointlet (accounts.appointlet.com) and paste its Client ID and Client secret into MarvinOS — Appointlet issues no API keys, so this is the only way in",
+          "where": "https://accounts.appointlet.com/oauth2/applications/register/",
+          "steps": [
+            "In MarvinOS open the Appointlet App page → Set up (admin) and copy the Redirect URL it shows",
+            "While signed in to Appointlet, open https://accounts.appointlet.com/oauth2/applications/register/ (Register an application)",
+            "Name: MarvinOS. Keep the generated Client id and Client secret — copy the Client secret now, Appointlet shows it only once",
+            "Client type: Confidential. Authorization grant type: Authorization code. Redirect uris: the Redirect URL from step 1. Algorithm: No OIDC support. Save",
+            "Back on the MarvinOS Appointlet App page → Set up, paste the Client ID and Client secret and Save — members can now click Connect"
+          ],
+          "fields": [
+            {
+              "name": "client_id",
+              "label": "Client ID",
+              "sensitive": false,
+              "required": true,
+              "where": "Appointlet → accounts.appointlet.com/oauth2/applications/ → your MarvinOS application → Client id"
+            },
+            {
+              "name": "client_secret",
+              "label": "Client secret",
+              "sensitive": true,
+              "required": true,
+              "where": "Shown once when the application is registered (accounts.appointlet.com/oauth2/applications/register/). If it was lost, delete the application and register it again."
+            }
+          ]
         }
       ],
-      "reconnect": "api_key",
+      "steps": [
+        "Open the Appointlet App page in MarvinOS and click Connect",
+        "Sign in to Appointlet in the popup with the account whose organizations and bookings Marvin should see",
+        "Click Authorize — Appointlet asks for no scopes; the connection acts as that Appointlet user across every organization the user belongs to"
+      ],
+      "connectedAs": "Appointlet user",
+      "reconnect": "oauth",
       "test": {
         "method": "GET",
         "path": "/users/me",
-        "baseUrl": "https://api.appointlet.com"
+        "baseUrl": "https://api.appointlet.com",
+        "expect": {
+          "connectedAs": "$.email"
+        }
       }
     }
   ],
@@ -53,5 +66,5 @@
       "user"
     ]
   },
-  "agentGuidance": "Connecting Appointlet means saving a personal API key on the Appointlet App page in MarvinOS (or through a vault link Marvin sends). Tell the user exactly where it lives: Appointlet → Settings → API key. Never ask them to paste the key into chat. The key acts as that Appointlet user, so it sees every organization that user belongs to (GET /organizations lists them); a per-user connection is right when each teammate should see only their own bookings, a shared one when one admin's key should cover the team. Errors are DRF-style {detail: \"...\"} with a real HTTP status: 401 means the key is wrong or was regenerated (fix is Update key on the same App page), 403 means the key's user is not a member of that organization, 404 {detail: \"Not found.\"} means no such id for this user. Rate limits are not documented by Appointlet; 429 and 5xx are retried by the CLI with bounded backoff honouring Retry-After. There is no public Appointlet API documentation — the endpoint shapes this app uses were established by inspection and are marked confirmed vs inferred in the README."
+  "agentGuidance": "Appointlet has no API keys — connecting means Sign in with Appointlet (OAuth2). It needs a one-time admin step first: an org admin registers an OAuth application at https://accounts.appointlet.com/oauth2/applications/register/ (Name MarvinOS, Client type Confidential, grant Authorization code, Redirect uris = the Redirect URL from the MarvinOS Appointlet App page → Set up, Algorithm No OIDC support) and pastes its Client ID and Client secret into that Set up panel (the secret is shown only once). After that a member clicks Connect on the App page, signs in to Appointlet and authorizes. If the org has not done the admin step, tell the user who their org admins are and offer to file the request. Never ask the user to paste an access token, refresh token, Client secret or any credential into chat. The connection acts as the signed-in Appointlet user, so it sees every organization that user belongs to (GET /organizations lists them); a per-user connection is right when each teammate should see only their own bookings, a shared one when one admin's sign-in should cover the team. Errors are DRF-style {detail: \"...\"} with a real HTTP status: 401 means the token expired or was revoked (fix is Reconnect on the same App page), 403 means the signed-in user is not a member of that organization, 404 {detail: \"Not found.\"} means no such id for this user. Rate limits are not documented by Appointlet; 429 and 5xx are retried by the CLI with bounded backoff honouring Retry-After. There is no public Appointlet API documentation — the endpoint shapes this app uses were established by inspection and are marked confirmed vs inferred in the README."
 }

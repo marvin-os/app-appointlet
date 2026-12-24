@@ -1,7 +1,7 @@
 {
   "name": "appointlet",
   "version": "0.1.0",
-  "description": "Appointlet scheduling API for the organizations the connected user belongs to: who am I, organizations, services (meeting types), bookables (hosts / members) and their available times for a service, booking form fields, webhooks, and bookings — list with filters (host, service, status active|cancelled|pending|declined, start window, attendee email, search), one booking, a count; create, confirm, cancel and reschedule bookings; create / delete webhooks. Auth via the vaulted appointlet-api-key sent as Authorization: Bearer, injected on the wire by mbx-proxy. Writes are confirm-first.",
+  "description": "Appointlet scheduling API for the organizations the connected user belongs to: who am I, organizations, services (meeting types), bookables (hosts) and their available times, booking form fields, webhooks, and bookings — list with filters (host, service, status, start window, attendee email, search), one booking, a count; create, confirm, cancel and reschedule bookings; create / delete webhooks. Auth: Sign in with Appointlet (OAuth2); mbx-proxy injects the Bearer token. Writes are confirm-first.",
   "author": {
     "type": "global",
     "id": "marvinos",
@@ -18,80 +18,79 @@
   },
   "install": [],
   "setup": {
-    "secrets": [
+    "secrets": [],
+    "oauth": [
       {
-        "name": "appointlet-api-key",
-        "description": "Appointlet personal API key from Appointlet → Settings → API key. Injected by mbx-proxy as `Authorization: Bearer <key>` on outbound HTTPS to api.appointlet.com; the CLI sends Authorization: Bearer proxy-internal and never sees the raw value. The key acts as one Appointlet user and sees every organization that user belongs to, so it may be shared with the organization or connected per user.",
+        "name": "appointlet",
+        "description": "Appointlet OAuth2 client (Django OAuth Toolkit at accounts.appointlet.com — authorization code, confidential client, no OIDC, no scopes). Appointlet issues no API keys, so this is the only way in. There is no MarvinOS-platform client: an org admin registers an application in Appointlet and stores its Client ID + Client secret as the org's appointlet OAuth client (a user may upload their own instead). The access token is vaulted per connection and injected by mbx-proxy as `Authorization: Bearer <token>` on outbound HTTPS to api.appointlet.com; the CLI sends Authorization: Bearer proxy-internal and never sees it. Refresh tokens are issued on the code exchange and stay vaulted.",
+        "provider": "appointlet",
+        "scopes": [],
+        "clientResolution": {
+          "marvinosDefault": false,
+          "allowOrgOverride": true,
+          "allowUserOverride": true
+        },
+        "credentialSetupGuide": {
+          "url": "https://accounts.appointlet.com/oauth2/applications/register/",
+          "steps": [
+            "While signed in to Appointlet, open https://accounts.appointlet.com/oauth2/applications/register/ (Register an application).",
+            "Name: MarvinOS.",
+            "Keep the generated Client id and Client secret. Copy the Client secret now — Appointlet shows it only once.",
+            "Client type: Confidential.",
+            "Authorization grant type: Authorization code.",
+            "Redirect uris: the MarvinOS redirect URL shown on the Appointlet App page's Set up step (https://auth-<env>.marvinos.ai/connect/oauth/callback/appointlet).",
+            "Algorithm: No OIDC support.",
+            "Save.",
+            "Paste the Client ID and Client secret into MarvinOS (they are vaulted and never shown again)."
+          ]
+        },
         "required": true,
         "openclawDummyValue": "proxy-internal"
       }
-    ],
-    "oauth": []
+    ]
   },
   "routes": [
     {
       "group": "Appointlet API",
-      "description": "Appointlet REST API — JSON over HTTPS at https://api.appointlet.com (no version prefix; paths have NO trailing slash — `/bookings/` is a 404). Auth: Bearer API key injected by mbx-proxy. Errors are DRF-style {detail: \"...\"}; 401 = bad / regenerated key, 403 = not a member of that organization, 404 {detail: \"Not found.\"}. Rate limits are undocumented; 429 and 5xx are retried with bounded backoff honouring Retry-After. Every list except /organizations takes ?organization=<id>. GET /bookings is paginated with an RFC-5988 Link header (rel=\"next\"); other lists return one array. Times are ISO-8601 UTC. There is no official public API documentation; these shapes were established by inspection. appointlet.js commands: `me`, `orgs list|get`, `services list|get`, `bookables list|get|available-times`, `fields list`, `webhooks list|create|delete`, `bookings list|get|count|create|cancel|confirm|reschedule`.",
+      "description": "Appointlet REST API — JSON over HTTPS at https://api.appointlet.com (no version prefix; paths have NO trailing slash — `/bookings/` is a 404). Auth: Bearer OAuth2 access token (Sign in with Appointlet) injected by mbx-proxy. Errors are DRF-style {detail: \"...\"}; 401 = token expired / revoked (reconnect), 403 = not a member of that organization, 404 {detail: \"Not found.\"}. Rate limits are undocumented; 429 and 5xx are retried with bounded backoff honouring Retry-After. Every list except /organizations takes ?organization=<id>. GET /bookings is paginated with an RFC-5988 Link header (rel=\"next\"); other lists return one array. Times are ISO-8601 UTC. There is no official public API documentation; these shapes were established by inspection. appointlet.js commands: `me`, `orgs list|get`, `services list|get`, `bookables list|get|available-times`, `fields list`, `webhooks list|create|delete`, `bookings list|get|count|create|cancel|confirm|reschedule`.",
       "baseUrl": "https://api.appointlet.com",
       "auth": {
-        "type": "apiKey",
-        "description": "Bearer API key. Vaulted as appointlet-api-key (connection field apiKey); mbx-proxy injects Authorization: Bearer <key> on outbound HTTPS to api.appointlet.com. The CLI sends Authorization: Bearer proxy-internal on every call. 401 = key wrong or regenerated; 403 = the key's user is not a member of the organization.",
-        "secretName": "appointlet-api-key",
-        "connectionField": "apiKey",
-        "headerName": "Authorization",
-        "template": "Bearer {{secret}}",
-        "resolveOrder": [
-          "user",
-          "organization",
-          "global"
-        ]
+        "type": "oauth",
+        "oauthName": "appointlet",
+        "description": "Bearer token via the appointlet OAuth client; mbx-proxy injects on outbound HTTPS to api.appointlet.com. The CLI sends Authorization: Bearer proxy-internal on every call. 401 = token expired or revoked (Reconnect on the App page); 403 = the signed-in user is not a member of the organization."
       },
       "endpoints": [
-        { "method": "GET", "path": "/users/me", "description": "The user behind the connected key: {id, email, first_name, last_name, timezone, …}. The connection test call; use it to confirm whose Appointlet account Marvin is acting as." },
-        { "method": "GET", "path": "/organizations", "description": "Organizations the connected user belongs to: array of {id, name, slug, timezone, …}. Everything else is scoped by ?organization=<id>, so start here." },
-        { "method": "GET", "path": "/organizations/{id}", "description": "One organization by id. 404 {detail: \"Not found.\"} when the user is not a member." },
-        { "method": "GET", "path": "/services", "description": "Meeting types (services) of an organization: array of {id, name, slug, duration (minutes), price, manual_confirm, location_type, …}. Query: organization (required)." },
-        { "method": "GET", "path": "/services/{id}", "description": "One service (meeting type) by id." },
-        { "method": "GET", "path": "/bookables", "description": "Hosts / members that can be booked in an organization: array of {id, name, slug, timezone, …}. Query: organization (required)." },
-        { "method": "GET", "path": "/bookables/{id}", "description": "One bookable (host) by id." },
-        { "method": "GET", "path": "/bookables/{id}/available_times", "description": "Open slots for a host and a service: an array of start times (ISO-8601 UTC) — the shape of each entry is inferred, print it raw. Query: service (required); optional start / end window and timezone are inferred and passed through verbatim when given." },
-        { "method": "GET", "path": "/fields", "description": "Booking form fields of an organization: array of {id, kind, slug, kwargs{label,…}, …}. Field slugs are the keys of the `fields` map when creating a booking. Query: organization (required)." },
-        { "method": "GET", "path": "/webhooks", "description": "Webhook subscriptions of an organization: array of {id, url, event(s), …}. Query: organization (required)." },
-        { "method": "POST", "path": "/webhooks", "description": "WRITE: subscribe a URL to booking events for an organization. Body {organization, url, …} (any extra keys pass through verbatim). Confirm with the user first." },
-        { "method": "DELETE", "path": "/webhooks/{id}", "description": "WRITE: delete a webhook subscription. 204 on success. Confirm with the user first." },
-        { "method": "GET", "path": "/bookings", "description": "Bookings of an organization, paginated with an RFC-5988 Link header (rel=\"next\" — follow it verbatim). Query: organization (required), bookable, service, status active|cancelled|pending|declined, start__gte / start__lte (ISO-8601), email (attendee), search. Booking: {id, timezone, email, start, end (ISO UTC), date_created, confirmed, canceled, conference_data, conference_provider, utm_*, payment_*, url, service{id,name,slug,duration,price,manual_confirm,location_type}, organization{id,name}, bookable{id,name,slug,timezone}, fields[{field{id,kind,slug,kwargs{label}}, value}]}. There is no updated_at." },
-        { "method": "GET", "path": "/bookings/count", "description": "Number of bookings matching the same filters as GET /bookings (organization required; bookable, service, status, start__gte, start__lte, email, search). Response shape is inferred ({count} or a bare number) — the CLI prints it raw." },
-        { "method": "GET", "path": "/bookings/{id}", "description": "One booking by id with its nested service, organization, bookable and answered fields[]. 404 {detail: \"Not found.\"} when unknown or not visible to this user." },
-        { "method": "POST", "path": "/bookings", "description": "WRITE: create a booking. Body {organization, service, bookable, start, end (ISO-8601), email, timezone, fields:{<field slug>: value}}. Pick start from GET /bookables/{id}/available_times. A service with manual_confirm needs PUT /bookings/{id}/confirm afterwards. Confirm with the user first." },
-        { "method": "PUT", "path": "/bookings/{id}/cancel", "description": "WRITE: cancel a booking. Body {message} (optional note sent to the attendee). Confirm with the user first." },
-        { "method": "PUT", "path": "/bookings/{id}/confirm", "description": "WRITE: confirm a pending booking (services with manual_confirm). Body {message} (optional). Confirm with the user first." },
+        {"method": "GET", "path": "/users/me", "description": "The signed-in Appointlet user: {id, email, first_name, last_name, timezone, …}. The connection test call; use it to confirm whose Appointlet account Marvin is acting as."},
+        {"method": "GET", "path": "/organizations", "description": "Organizations the connected user belongs to: array of {id, name, slug, timezone, …}. Everything else is scoped by ?organization=<id>, so start here."},
+        {"method": "GET", "path": "/organizations/{id}", "description": "One organization by id. 404 {detail: \"Not found.\"} when the user is not a member."},
+        {"method": "GET", "path": "/services", "description": "Meeting types (services) of an organization: array of {id, name, slug, duration (minutes), price, manual_confirm, location_type, …}. Query: organization (required)."},
+        {"method": "GET", "path": "/services/{id}", "description": "One service (meeting type) by id."},
+        {"method": "GET", "path": "/bookables", "description": "Hosts / members that can be booked in an organization: array of {id, name, slug, timezone, …}. Query: organization (required)."},
+        {"method": "GET", "path": "/bookables/{id}", "description": "One bookable (host) by id."},
+        {"method": "GET", "path": "/bookables/{id}/available_times", "description": "Open slots for a host and a service: an array of start times (ISO-8601 UTC) — the shape of each entry is inferred, print it raw. Query: service (required); optional start / end window and timezone are inferred and passed through verbatim when given."},
+        {"method": "GET", "path": "/fields", "description": "Booking form fields of an organization: array of {id, kind, slug, kwargs{label,…}, …}. Field slugs are the keys of the `fields` map when creating a booking. Query: organization (required)."},
+        {"method": "GET", "path": "/webhooks", "description": "Webhook subscriptions of an organization: array of {id, url, event(s), …}. Query: organization (required)."},
+        {"method": "POST", "path": "/webhooks", "description": "WRITE: subscribe a URL to booking events for an organization. Body {organization, url, …} (any extra keys pass through verbatim). Confirm with the user first."},
+        {"method": "DELETE", "path": "/webhooks/{id}", "description": "WRITE: delete a webhook subscription. 204 on success. Confirm with the user first."},
+        {"method": "GET", "path": "/bookings", "description": "Bookings of an organization, paginated with an RFC-5988 Link header (rel=\"next\" — follow it verbatim). Query: organization (required), bookable, service, status active|cancelled|pending|declined, start__gte / start__lte (ISO-8601), email (attendee), search. Booking: {id, timezone, email, start, end (ISO UTC), date_created, confirmed, canceled, conference_data, conference_provider, utm_*, payment_*, url, service{id,name,slug,duration,price,manual_confirm,location_type}, organization{id,name}, bookable{id,name,slug,timezone}, fields[{field{id,kind,slug,kwargs{label}}, value}]}. There is no updated_at."},
+        {"method": "GET", "path": "/bookings/count", "description": "Number of bookings matching the same filters as GET /bookings (organization required; bookable, service, status, start__gte, start__lte, email, search). Response shape is inferred ({count} or a bare number) — the CLI prints it raw."},
+        {"method": "GET", "path": "/bookings/{id}", "description": "One booking by id with its nested service, organization, bookable and answered fields[]. 404 {detail: \"Not found.\"} when unknown or not visible to this user."},
+        {"method": "POST", "path": "/bookings", "description": "WRITE: create a booking. Body {organization, service, bookable, start, end (ISO-8601), email, timezone, fields:{<field slug>: value}}. Pick start from GET /bookables/{id}/available_times. A service with manual_confirm needs PUT /bookings/{id}/confirm afterwards. Confirm with the user first."},
+        {"method": "PUT", "path": "/bookings/{id}/cancel", "description": "WRITE: cancel a booking. Body {message} (optional note sent to the attendee). Confirm with the user first."},
+        {"method": "PUT", "path": "/bookings/{id}/confirm", "description": "WRITE: confirm a pending booking (services with manual_confirm). Body {message} (optional). Confirm with the user first."},
         { "method": "PUT", "path": "/bookings/{id}/reschedule", "description": "WRITE: move a booking. Body {start, end (ISO-8601), message (optional)}. Pick the new start from available_times. Confirm with the user first." }
       ]
     }
   ],
   "requiredConnections": [
     {
-      "requirementSlug": "api-key",
-      "displayName": "Appointlet API Key",
-      "description": "Appointlet personal API key (Appointlet → Settings → API key) plus a label. Injected by mbx-proxy as `Authorization: Bearer <key>` on outbound HTTPS to api.appointlet.com; the agent never sees the raw value. The key acts as one Appointlet user and sees every organization that user belongs to.",
-      "connectionAuthenticationType": "api_key",
+      "requirementSlug": "oauth",
+      "displayName": "Sign in with Appointlet",
+      "description": "OAuth 2.0 connection to Appointlet (accounts.appointlet.com). Requires the org's appointlet OAuth client (Client ID + Client secret from an application registered in Appointlet). The access token is injected by mbx-proxy as `Authorization: Bearer <token>` on outbound HTTPS to api.appointlet.com; the agent never sees it. The token acts as the signed-in Appointlet user and sees every organization that user belongs to.",
+      "connectionAuthenticationType": "oauth2",
       "providerKey": "appointlet",
       "fieldShape": {
-        "fields": [
-          {
-            "name": "label",
-            "label": "Connection label",
-            "required": true,
-            "sensitive": false
-          },
-          {
-            "name": "apiKey",
-            "label": "API Key",
-            "required": true,
-            "sensitive": true,
-            "secretName": "appointlet-api-key"
-          }
-        ]
+        "fields": []
       },
       "required": true
     }
