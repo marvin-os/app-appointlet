@@ -1,7 +1,9 @@
 "use strict";
 // Pins the auth shape of the bundle: Sign in with Appointlet (OAuth2) — no API
 // key secret anywhere, one oauth entry wired to the route group, the recipe's
-// oauth2 method backed by an org-tier OAuth client prerequisite.
+// oauth2 method backed by an org-tier OAuth client prerequisite and declaring
+// the identity provider itself (no core table), the declared data source
+// reading the OAuth connection's token.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -16,7 +18,27 @@ const recipe = read("connections/appointlet/marvinos-connection.json");
 test("app-manifest: the only authentication method is OAuth with provider appointlet; shared + per_user stay", () => {
   assert.deepEqual(app.authenticationMethods.map((m) => [m.type, m.provider]), [["OAuth", "appointlet"]]);
   assert.deepEqual(app.allowedAuthModes, ["shared", "per_user"]);
-  assert.equal(app.dataSources, undefined, "no declared data source: the declared engine cannot yet read an OAuth2 connection's token");
+  assert.deepEqual(app.dataSources, [{ source: "appointlet", connectionProviderKey: "appointlet", engine: "declared" }]);
+});
+
+test("recipe: the oauth2 method declares the appointlet identity provider (app-declared-oauth-provider-4e8b21d7) — DOT endpoints with trailing slashes, refresh_token, no scopes", () => {
+  const o = recipe.methods[0].oauth2;
+  assert.deepEqual(o, {
+    provider: "appointlet",
+    authorizeUrl: "https://accounts.appointlet.com/oauth2/authorize/",
+    tokenUrl: "https://accounts.appointlet.com/oauth2/token/",
+    refresh: { convention: "refresh_token" },
+    allowEmptyScopes: true,
+  });
+  assert.equal(o.provider, skill.setup.oauth[0].provider, "setup.oauth[].provider references the key the recipe declares");
+  assert.equal(o.provider, app.authenticationMethods[0].provider);
+});
+
+test("declared source: bearer auth over the OAuth connection's access token (fields.token), snapshots of six resources", () => {
+  const source = read("sources/appointlet/marvinos-source.json");
+  assert.equal(source.connectionProviderKey, "appointlet");
+  assert.deepEqual(source.auth, { scheme: "bearer", token: "fields.token" });
+  assert.deepEqual(source.resources.map((r) => r.name), ["organizations", "services", "bookables", "fields", "webhooks", "bookings"]);
 });
 
 test("skill manifest: no secrets; one oauth entry (appointlet, DOT: no scopes, org/user client only) with a register-an-application guide", () => {

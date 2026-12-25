@@ -189,6 +189,31 @@ idempotent — sending `bookings create` twice makes two bookings.
    backoff honouring `Retry-After`; on exit 6, wait rather than loop. Prefer
    `bookings count` or one filtered `bookings list --all` over many `get`s.
 
+## Data source
+
+The Appointlet app is also a **read-only data source**. When an org admin
+turns on sync for an Appointlet connection, the platform's declared-source
+engine reads `sources/appointlet/marvinos-source.json` (this repo) with the
+connection's OAuth access token and copies what the signed-in user can see
+into the warehouse dataset `t_<org>_appointlet` on every scheduled run:
+
+| Table | Source | Publication |
+|---|---|---|
+| `organizations` | `GET /organizations` | snapshot by `id` |
+| `services` | `GET /services` | snapshot by `id` |
+| `bookables` | `GET /bookables` | snapshot by `id` |
+| `fields` | `GET /fields` | snapshot by `id` |
+| `webhooks` | `GET /webhooks` | snapshot by `id` |
+| `bookings` | `GET /bookings`, following `Link: rel="next"` | snapshot by `id` (nested `service` / `bookable` / `organization` / `fields` land as JSON) |
+
+The list calls run **without** `?organization=` — the declared engine cannot
+fan out a parent's id into a query parameter (see README). If Appointlet
+requires the filter those tables come back empty or unavailable; the CLI
+(`--org`) is the reliable path until the platform supports it.
+
+Prefer the warehouse tables for history, joins and "last 90 days" questions;
+use this CLI for *now* (open slots, today's bookings) and for writes.
+
 ## Notes
 
 - Paths have **no trailing slash** (`/bookings/` is a 404). The CLI gets

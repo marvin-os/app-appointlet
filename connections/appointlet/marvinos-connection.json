@@ -10,6 +10,15 @@
       "authType": "oauth2",
       "audience": "member",
       "label": "Sign in with Appointlet",
+      "oauth2": {
+        "provider": "appointlet",
+        "authorizeUrl": "https://accounts.appointlet.com/oauth2/authorize/",
+        "tokenUrl": "https://accounts.appointlet.com/oauth2/token/",
+        "refresh": {
+          "convention": "refresh_token"
+        },
+        "allowEmptyScopes": true
+      },
       "prerequisites": [
         {
           "id": "org-oauth-client",

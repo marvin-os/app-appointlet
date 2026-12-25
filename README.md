@@ -4,8 +4,12 @@
 SaaS: meeting types, hosts, availability and bookings — in MarvinOS. Bundles
 the `appointlet` skill (a dependency-free Node CLI,
 `skills/appointlet/appointlet.js`, over the Appointlet REST API; reads
-documented below, writes confirm-first) and its connection recipe —
-**Sign in with Appointlet** (OAuth2; Appointlet issues no API keys).
+documented below, writes confirm-first), its connection recipe —
+**Sign in with Appointlet** (OAuth2; Appointlet issues no API keys), which
+also declares the Appointlet identity provider itself — and the
+`appointlet` **read-only data source** declaration
+(`sources/appointlet/marvinos-source.json`: organizations, services,
+bookables, fields, webhooks, bookings → `t_<org>_appointlet`).
 
 > **No official public API documentation exists for Appointlet.** The
 > endpoint shapes in this bundle were established by inspection of the API
@@ -43,9 +47,18 @@ on these two, none on the API), authorization-code grant, confidential
 client, no OIDC, **no scopes** (none are documented; the auth URL carries
 no `scope`). The code exchange returns a `refresh_token`; refresh is the
 standard `grant_type=refresh_token` with client id + secret in the POST
-body. The core platform knows this as IDP provider `appointlet`
-(`services/apollo-graphql/src/utils/idp-providers.js` in
-[`marvin-os/marvin`](https://github.com/marvin-os/marvin)).
+body. **This bundle declares all of that itself** — the recipe's oauth2
+method carries an `oauth2` block (`provider: "appointlet"`, `authorizeUrl`,
+`tokenUrl`, `refresh: { convention: "refresh_token" }`,
+`allowEmptyScopes: true`) that the core skill-OAuth runtime interprets
+(`idp-provider-registry.js` in
+[`marvin-os/marvin`](https://github.com/marvin-os/marvin), concept
+app-declared-oauth-provider-4e8b21d7). Nothing about Appointlet lives in
+core. The recipe's `test` call (`GET /users/me`, `connectedAs: $.email`)
+doubles as the "connected as" lookup after sign-in. Because the bundle is
+ingested from GitHub (org tier, not platform-attested), its descriptor can
+only drive flows against organization- or user-uploaded OAuth clients —
+which is the only kind this app has.
 
 There is no MarvinOS-platform client (`clientResolution.marvinosDefault:
 false`), so connecting is two steps:
@@ -106,28 +119,67 @@ CLI: `me` · `orgs list|get` · `services list|get` ·
 `bookings list|get|count|create|cancel|confirm|reschedule`
 (`node skills/appointlet/appointlet.js --help`).
 
-## Data source (not yet)
+## Data source
 
-Earlier revisions declared a read-only data source
-(`sources/appointlet/marvinos-source.json`, snapshots of organizations /
-services / bookables / fields / webhooks / bookings). It was removed with the
-move to OAuth2: the platform's declared-source engine resolves `auth.token`
-only against a recipe *method's* `fields[]` (`source-declaration-schema.js`),
-and an oauth2 method has none — there is no `fields.apiKey` to reference any
-more and no in-tree declared source is fed by an authorization-code OAuth
-connection today. The credential route does serve an OAuth connection's
-access token under the field name `token`, so once the schema lets an oauth2
-method expose it the declaration can come back from git history
-(`git show 1ee7d0c:sources/appointlet/marvinos-source.json`) with
-`auth: { scheme: "bearer", token: "fields.token" }` — and note its
-per-organization-list limitation documented there.
+`app-manifest.json` declares
+`dataSources: [{ source: "appointlet", connectionProviderKey: "appointlet", engine: "declared" }]`
+and `sources/appointlet/marvinos-source.json` is the whole sync definition:
+the platform's generic declared-source engine (no Appointlet code in the
+core repo) reads it with the OAuth connection's access token (`auth: { scheme:
+"bearer", token: "fields.token" }` — the virtual `token` field every
+oauth2 recipe method exposes) as `Authorization: Bearer`. One run per connection (= per signed-in Appointlet user),
+dataset `t_<org>_appointlet`, one scheduled snapshot per run:
+
+| Table | Endpoint | Publication |
+|---|---|---|
+| `organizations` | `GET /organizations` | snapshot by `id` |
+| `services` | `GET /services` | snapshot by `id` |
+| `bookables` | `GET /bookables` | snapshot by `id` |
+| `fields` | `GET /fields` | snapshot by `id` |
+| `webhooks` | `GET /webhooks` | snapshot by `id` |
+| `bookings` | `GET /bookings`, following `Link: rel="next"` until it stops | snapshot by `id` (nested `service`, `bookable`, `organization`, `fields[]` land as JSON columns) |
+
+Not synced: `users/me`, the `/{id}` detail reads (the lists carry the same
+rows), `available_times` (a live computation, not a record set),
+`bookings/count`, and every write. The engine paces itself at 4 requests/s
+with at most 2 in flight (Appointlet publishes no limits), retries 429/5xx
+with backoff, and marks a table unavailable on a 4xx without failing the
+rest of the run. Bookings carry no `updated_at`, so there is no incremental
+filter — every run is a full snapshot.
+
+### Limitation: per-organization lists
+
+Every Appointlet list except `/organizations` expects `?organization=<id>`.
+The declared-source schema (`source-declaration-schema.js`) supports a
+one-level parent fan-out, but **only as a `{parent.<field>}` placeholder in
+the child's `path`** (ManyCo uses it as `GET /payouts/{parent.id}`); resource
+`query` values are literal strings with no substitution, and a child without
+`{parent.<field>}` in its path is rejected (`path: must use {parent.id}`).
+There is no documented nested route such as `/organizations/{id}/services`
+to use instead, and a literal `query: {organization: "…"}` would bind the
+declaration to one organization for every connection.
+
+So the declaration lists `services`, `bookables`, `fields`, `webhooks` and
+`bookings` **unfiltered**. Whether Appointlet answers an unfiltered list
+with everything the user can see, an empty array, or a 400 is **not
+confirmed**; in the last two cases those tables land empty / unavailable
+while `organizations` still syncs, and the CLI (`--org <id>`) remains the
+reliable path. The fix is a platform feature — `{parent.<field>}`
+substitution in `query` (or a per-connection `config.<field>` in `query`) —
+after which the per-org tables become `parent: {resource: "organizations",
+field: "id"}` children with `query: {organization: "{parent.id}"}` and no
+other change.
+
+`node scripts/validate.js` checks the declaration with a faithful port of
+`source-declaration-schema.js` (`marvin-os/marvin`); `node --test` pins the
+read contract above.
 
 ### Webhooks (informational)
 
 Appointlet can push booking events to a URL subscribed through
 `POST /webhooks` (the skill creates / deletes subscriptions). **This app
-does not host a webhook receiver**; `bookings list --start-gte …` covers the
-same data by polling. The event names and payload shape are not documented
+does not host a webhook receiver**; the synced `bookings` table and
+`bookings list --start-gte …` cover the same data by polling. The event names and payload shape are not documented
 — list an existing webhook to copy its shape before creating one.
 
 ## Confirmed vs inferred
@@ -148,7 +200,7 @@ same data by polling. The event names and payload shape are not documented
 | `POST /bookings {organization, service, bookable, start, end, email, timezone, fields}` | confirmed shape; whether ids must be integers vs strings is **inferred** (the CLI sends integers when numeric) |
 | `PUT /bookings/{id}/cancel`, `/confirm`, `/reschedule {start, end, message}` | confirmed paths; `message` optional is **inferred** |
 | `POST /webhooks`, `DELETE /webhooks/{id}`; webhook body keys beyond `organization` + `url` | paths confirmed; extra keys / event names **unknown** |
-| Rate limits | **unknown** — the CLI retries 429/5xx with bounded backoff |
+| Rate limits | **unknown** — the CLI retries 429/5xx with bounded backoff; the sync runs at 4 req/s, 2 in flight |
 
 ## Hosts
 
@@ -161,13 +213,15 @@ The root of this repository is laid out exactly like an in-tree
 (see `apps/README.md` there for the contract):
 
 ```
-app-manifest.json                          # app metadata + OAuth authentication method (provider appointlet)
+app-manifest.json                          # app metadata + OAuth authentication method (provider appointlet) + dataSources
 skills/appointlet/
 ├── SKILL.md                               # agent instructions (YAML frontmatter)
 ├── marvinos-manifest.json                 # setup.oauth (appointlet client + setup guide) + routes[] (19 endpoints) + requiredConnections
 └── appointlet.js                          # the CLI
 connections/appointlet/
-└── marvinos-connection.json               # connection recipe (oauth2 method + org-oauth-client prerequisite, test call, guidance)
+└── marvinos-connection.json               # connection recipe (oauth2 method declaring the appointlet IDP + org-oauth-client prerequisite, test call, guidance)
+sources/appointlet/
+└── marvinos-source.json                   # declared data source (read by the platform's declared engine over the OAuth token)
 ```
 
 Everything else (`scripts/`, `tests/`, `.github/`, `package.json`, this
@@ -210,8 +264,8 @@ node scripts/build-apps-aggregate.js        # or whatever the current aggregate 
 Standalone checks (no core checkout needed):
 
 ```bash
-npm run validate     # node scripts/validate.js — manifest + cross-file consistency
-npm test             # node --test — bundle auth shape, input builders, Link pagination, retry policy, failure classification, CLI dry runs
+npm run validate     # node scripts/validate.js — manifest + cross-file consistency + oauth2 descriptor + source declaration
+npm test             # node --test — bundle auth shape (incl. the oauth2 descriptor + declared source), input builders, Link pagination, retry policy, failure classification, CLI dry runs
 node skills/appointlet/appointlet.js --help
 ```
 

@@ -2,7 +2,7 @@
   "name": "@marvin-os/app-appointlet",
   "version": "0.1.0",
   "private": true,
-  "description": "MarvinOS app bundle for Appointlet — scheduling API (skill + connection recipe + data source declaration).",
+  "description": "MarvinOS app bundle for Appointlet — scheduling API (skill + connection recipe declaring the OAuth2 identity provider + data source declaration).",
   "license": "MIT",
   "repository": {
     "type": "git",

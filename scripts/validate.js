@@ -37,6 +37,7 @@ const { spawnSync } = require("child_process");
 const ROOT = path.resolve(__dirname, "..");
 const errors = [];
 const checks = [];
+const setupOauth = [];
 
 function ok(msg) {
   checks.push(msg);
@@ -148,6 +149,7 @@ for (const skill of skillDirs) {
   const oauthNames = new Set();
   const oauthScopes = {};
   for (const o of (sm.setup && sm.setup.oauth) || []) {
+    setupOauth.push(o);
     if (!o.name || !SLUG_RE.test(o.name)) err(`${rel}: setup.oauth entry has invalid name "${o.name}"`);
     if (!o.provider) err(`${rel}: setup.oauth ${o.name}: missing provider`);
     // scopes[] may be empty: Appointlet's Django OAuth Toolkit documents no
@@ -289,9 +291,37 @@ for (const key of recipeKeys) {
     if (m.reconnect && !["oauth", "api_key", "none"].includes(m.reconnect)) err(`${label}: invalid reconnect`);
     if (m.authType === "oauth2" && m.reconnect && !["oauth", "none"].includes(m.reconnect)) err(`${label}: oauth2 reconnect must be oauth|none`);
     if (m.test && (!m.test.method || !m.test.path || !m.test.path.startsWith("/"))) err(`${label}: test needs method + absolute path`);
+    // app-declared-oauth-provider-4e8b21d7 — the identity-provider descriptor
+    // the core skill-OAuth broker interprets (connection-recipe-schema.js
+    // $defs/oauth2Provider; the full rule set lives there).
+    if (m.oauth2 !== undefined) {
+      const o = m.oauth2;
+      const PUBLIC_HTTPS = /^https:\/\/(?![^/@]*@)(?!localhost(?:[:/]|$))(?!\[)(?!\d+\.\d+\.\d+\.\d+(?:[:/]|$))[A-Za-z0-9.-]+(?::\d+)?(?:\/|$)/;
+      if (!["oauth2", "mcp_oauth"].includes(m.authType)) err(`${label}: oauth2 descriptor is only valid on oauth2 / mcp_oauth methods`);
+      if (!o || typeof o !== "object") err(`${label}: oauth2 must be an object`);
+      else {
+        if (!SLUG_RE.test(o.provider || "")) err(`${label}: oauth2.provider must be a kebab-case identity-provider key`);
+        for (const k of ["authorizeUrl", "tokenUrl"]) if (!PUBLIC_HTTPS.test(o[k] || "")) err(`${label}: oauth2.${k} must be a public https URL (no http, userinfo, IP literal or localhost)`);
+        const conventions = ["refresh_token", "authorize_params", "scope", "long_lived"];
+        if (o.refresh !== undefined && !(o.refresh && conventions.includes(o.refresh.convention))) err(`${label}: oauth2.refresh.convention must be one of ${conventions.join(", ")}`);
+        if (o.allowEmptyScopes !== undefined && typeof o.allowEmptyScopes !== "boolean") err(`${label}: oauth2.allowEmptyScopes must be a boolean`);
+      }
+    }
   }
   recipes[key] = rc;
   ok(`${rel}: shape`);
+}
+
+// app-declared-oauth-provider-4e8b21d7 — every setup.oauth[].provider the
+// skill references is declared by this bundle's own recipe (an external
+// bundle cannot rely on a core table any more).
+{
+  const declared = new Set();
+  for (const rc of Object.values(recipes)) for (const m of rc.methods || []) if (m.oauth2 && typeof m.oauth2.provider === "string") declared.add(m.oauth2.provider);
+  for (const o of setupOauth) {
+    if (o && typeof o.provider === "string" && !declared.has(o.provider)) err(`skill setup.oauth "${o.name}": provider "${o.provider}" is declared by no connection recipe oauth2.provider in this bundle`);
+    else if (o && typeof o.provider === "string") ok(`skill setup.oauth "${o.name}": provider "${o.provider}" declared by a recipe oauth2 block`);
+  }
 }
 
 // recipe coverage (check-recipes.js semantics for a published app)
@@ -380,7 +410,13 @@ const isFieldName = (v) => typeof v === "string" && v.length > 0;
 
 function recipeFieldMap(rc) {
   const out = new Map();
-  for (const m of (rc && rc.methods) || []) for (const f of m.fields || []) if (f && typeof f.name === "string") out.set(f.name, { sensitive: f.sensitive === true || (out.get(f.name) || {}).sensitive === true });
+  for (const m of (rc && rc.methods) || []) {
+    // An oauth2 / mcp_oauth method's connection serves its access token as the
+    // sensitive field `token` (core source-declaration-schema.js, app-declared-
+    // oauth-provider-4e8b21d7 Phase 0b).
+    if (m && (m.authType === "oauth2" || m.authType === "mcp_oauth")) out.set("token", { sensitive: true });
+    for (const f of m.fields || []) if (f && typeof f.name === "string") out.set(f.name, { sensitive: f.sensitive === true || (out.get(f.name) || {}).sensitive === true });
+  }
   return out;
 }
 
